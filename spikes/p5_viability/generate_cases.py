@@ -57,6 +57,8 @@ FAILURE_MODES: dict[str, str] = {
     ),
 }
 
+# Growing this schema grows per-case output; keep
+# GENERATOR_TOKENS_PER_CASE_ESTIMATE in evidenceseeker/config.py in sync.
 _JSON_SCHEMA = (
     "Return ONLY JSON. comorbidities is a list of plain condition-name strings (may be "
     'empty), e.g. ["type 2 diabetes", "hypertension"]:\n'
@@ -133,19 +135,29 @@ def main(argv: list[str] | None = None) -> int:
     llm = LLMClient()
     # case-authoring wants variety, hence cfg.generator_temperature; judges run
     # greedy at cfg.temperature (0.0).
-    agent = BaseAgent(llm=llm, model=cfg.generator_model, temperature=cfg.generator_temperature)
+    agent = BaseAgent(
+        llm=llm,
+        model=cfg.generator_model,
+        temperature=cfg.generator_temperature,
+        max_tokens=cfg.generator_max_tokens,
+    )
 
     all_cases: list[P5Case] = []
     for target in SupportJudgment:
         prompt = build_generation_prompt(target, cfg.cases_per_class)
         data = agent.chat_json([LLMMessage(role="user", content=prompt)])
-        all_cases.extend(parse_generated(data, target))
-        print(f"generated {cfg.cases_per_class} baseline cases for {target.value}", file=sys.stderr)
+        cases = parse_generated(data, target)
+        all_cases.extend(cases)
+        print(
+            f"generated {len(cases)}/{cfg.cases_per_class} baseline cases for {target.value}",
+            file=sys.stderr,
+        )
     for mode in FAILURE_MODES:
         prompt = build_failure_mode_prompt(mode, cfg.cases_per_mode)
         data = agent.chat_json([LLMMessage(role="user", content=prompt)])
-        all_cases.extend(parse_generated(data, SupportJudgment.PARTIAL, failure_mode=mode))
-        print(f"generated {cfg.cases_per_mode} {mode} cases", file=sys.stderr)
+        cases = parse_generated(data, SupportJudgment.PARTIAL, failure_mode=mode)
+        all_cases.extend(cases)
+        print(f"generated {len(cases)}/{cfg.cases_per_mode} {mode} cases", file=sys.stderr)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     save_cases(all_cases, args.out)
