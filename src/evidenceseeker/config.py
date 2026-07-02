@@ -6,6 +6,11 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+# Observed frontier output is ~650 tokens per generated case (PICO + claim +
+# passage + notes); padded so the budget check errs toward demanding more
+# headroom rather than permitting mid-object truncation.
+GENERATOR_TOKENS_PER_CASE_ESTIMATE = 800
+
 
 class EvalConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -50,7 +55,11 @@ class P5SpikeConfig(BaseModel):
     # Case authoring emits several full cases as one JSON blob; the bmlib
     # BaseAgent default (4096) truncates it mid-object -> unparseable. Give the
     # generator ample output headroom. Judges stay on the small default.
-    generator_max_tokens: int = Field(default=16384, ge=1)
+    # Upper bound: bmlib's Anthropic provider is non-streaming, and the
+    # anthropic SDK refuses non-streaming requests expected to exceed 10
+    # minutes — max_tokens > ~21,333 raises "Streaming is required ..."
+    # (opus-4.0/4.1 snapshots cap lower still, at 8,192).
+    generator_max_tokens: int = Field(default=16384, ge=1, le=21_333)
     # Informational verdict threshold — NOT a hard gate.
     max_false_support_rate: float = Field(default=0.10, ge=0.0, le=1.0)
 
@@ -59,5 +68,19 @@ class P5SpikeConfig(BaseModel):
         if self.reference_model in self.judge_models:
             raise ValueError(
                 f"reference_model {self.reference_model!r} must not also appear in judge_models"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _generator_budget_covers_largest_batch(self) -> "P5SpikeConfig":
+        # The token budget must scale with the batch knobs, or raising a case
+        # count silently reinstates the truncate-then-unparseable failure.
+        largest_batch = max(self.cases_per_class, self.cases_per_mode)
+        needed = largest_batch * GENERATOR_TOKENS_PER_CASE_ESTIMATE
+        if self.generator_max_tokens < needed:
+            raise ValueError(
+                f"generator_max_tokens={self.generator_max_tokens} cannot hold the largest "
+                f"generation batch ({largest_batch} cases x ~{GENERATOR_TOKENS_PER_CASE_ESTIMATE} "
+                f"tokens/case = {needed}); raise generator_max_tokens or lower the batch size"
             )
         return self

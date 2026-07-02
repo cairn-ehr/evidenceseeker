@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 from __future__ import annotations
 
-import pytest
+import inspect
 
-from evidenceseeker.config import P5SpikeConfig
+import pytest
+from bmlib.agents import BaseAgent
+
+from evidenceseeker.config import GENERATOR_TOKENS_PER_CASE_ESTIMATE, P5SpikeConfig
 
 
 def test_defaults_have_distinct_reference_and_judges() -> None:
@@ -29,6 +32,28 @@ def test_config_has_goldset_knobs() -> None:
 
 
 def test_generator_max_tokens_exceeds_bmlib_default() -> None:
-    # The bmlib BaseAgent default (4096) truncates a multi-case JSON blob.
+    # The bmlib BaseAgent default truncates a multi-case JSON blob. Read the
+    # default off the signature so a bmlib bump keeps this assertion honest.
+    bmlib_default = inspect.signature(BaseAgent.__init__).parameters["max_tokens"].default
+    assert isinstance(bmlib_default, int)
     cfg = P5SpikeConfig()
-    assert cfg.generator_max_tokens > 4096
+    assert cfg.generator_max_tokens > bmlib_default
+
+
+def test_generator_max_tokens_rejects_nonstreaming_overflow() -> None:
+    # bmlib's Anthropic provider is non-streaming; the anthropic SDK raises
+    # "Streaming is required ..." above ~21,333 output tokens.
+    with pytest.raises(ValueError, match="less than or equal"):
+        P5SpikeConfig(generator_max_tokens=30_000)
+
+
+def test_generator_budget_must_cover_largest_batch() -> None:
+    # Scaling a batch knob without raising the token budget must fail loudly
+    # at config time, not truncate mid-object at generation time.
+    with pytest.raises(ValueError, match="cannot hold the largest"):
+        P5SpikeConfig(cases_per_mode=30)
+
+
+def test_generator_budget_accepts_matched_scaling() -> None:
+    cfg = P5SpikeConfig(cases_per_mode=25, generator_max_tokens=21_000)
+    assert cfg.generator_max_tokens >= 25 * GENERATOR_TOKENS_PER_CASE_ESTIMATE
