@@ -133,7 +133,12 @@ def main(argv: list[str] | None = None) -> int:
     llm = LLMClient()
     # case-authoring wants variety, hence cfg.generator_temperature; judges run
     # greedy at cfg.temperature (0.0).
-    agent = BaseAgent(llm=llm, model=cfg.generator_model, temperature=cfg.generator_temperature)
+    agent = BaseAgent(
+        llm=llm,
+        model=cfg.generator_model,
+        temperature=cfg.generator_temperature,
+        max_tokens=cfg.generator_max_tokens,
+    )
 
     all_cases: list[P5Case] = []
     for target in SupportJudgment:

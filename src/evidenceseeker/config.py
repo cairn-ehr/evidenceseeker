@@ -47,6 +47,10 @@ class P5SpikeConfig(BaseModel):
     # variety, hence a separate, higher generator temperature.
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     generator_temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    # Case authoring emits several full cases as one JSON blob; the bmlib
+    # BaseAgent default (4096) truncates it mid-object -> unparseable. Give the
+    # generator ample output headroom. Judges stay on the small default.
+    generator_max_tokens: int = Field(default=16384, ge=1)
     # Informational verdict threshold — NOT a hard gate.
     max_false_support_rate: float = Field(default=0.10, ge=0.0, le=1.0)
 

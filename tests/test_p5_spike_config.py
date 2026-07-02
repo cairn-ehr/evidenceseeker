@@ -26,3 +26,9 @@ def test_config_has_goldset_knobs() -> None:
     cfg = P5SpikeConfig()
     assert cfg.cases_per_mode >= 1
     assert 0.0 < cfg.eval_frac < 1.0
+
+
+def test_generator_max_tokens_exceeds_bmlib_default() -> None:
+    # The bmlib BaseAgent default (4096) truncates a multi-case JSON blob.
+    cfg = P5SpikeConfig()
+    assert cfg.generator_max_tokens > 4096
