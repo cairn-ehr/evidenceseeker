@@ -57,6 +57,8 @@ FAILURE_MODES: dict[str, str] = {
     ),
 }
 
+# Growing this schema grows per-case output; keep
+# GENERATOR_TOKENS_PER_CASE_ESTIMATE in evidenceseeker/config.py in sync.
 _JSON_SCHEMA = (
     "Return ONLY JSON. comorbidities is a list of plain condition-name strings (may be "
     'empty), e.g. ["type 2 diabetes", "hypertension"]:\n'

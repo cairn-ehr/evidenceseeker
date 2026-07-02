@@ -8,8 +8,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Observed frontier output is ~650 tokens per generated case (PICO + claim +
 # passage + notes); padded so the budget check errs toward demanding more
-# headroom rather than permitting mid-object truncation.
+# headroom rather than permitting mid-object truncation. Keep in sync with the
+# case JSON schema in spikes/p5_viability/generate_cases.py.
 GENERATOR_TOKENS_PER_CASE_ESTIMATE = 800
+
+# bmlib's Anthropic provider is non-streaming, and the anthropic SDK refuses
+# non-streaming requests expected to exceed 10 minutes: max_tokens > ~21,333
+# raises "Streaming is required ..." (opus-4.0/4.1 snapshots cap lower still,
+# at 8,192). Only anthropic: models are subject to this ceiling.
+ANTHROPIC_NONSTREAMING_MAX_TOKENS = 21_333
 
 
 class EvalConfig(BaseModel):
@@ -55,11 +62,9 @@ class P5SpikeConfig(BaseModel):
     # Case authoring emits several full cases as one JSON blob; the bmlib
     # BaseAgent default (4096) truncates it mid-object -> unparseable. Give the
     # generator ample output headroom. Judges stay on the small default.
-    # Upper bound: bmlib's Anthropic provider is non-streaming, and the
-    # anthropic SDK refuses non-streaming requests expected to exceed 10
-    # minutes — max_tokens > ~21,333 raises "Streaming is required ..."
-    # (opus-4.0/4.1 snapshots cap lower still, at 8,192).
-    generator_max_tokens: int = Field(default=16384, ge=1, le=21_333)
+    # Anthropic generator models are additionally capped by
+    # ANTHROPIC_NONSTREAMING_MAX_TOKENS (enforced in a validator below).
+    generator_max_tokens: int = Field(default=16384, ge=1)
     # Informational verdict threshold — NOT a hard gate.
     max_false_support_rate: float = Field(default=0.10, ge=0.0, le=1.0)
 
@@ -81,6 +86,22 @@ class P5SpikeConfig(BaseModel):
             raise ValueError(
                 f"generator_max_tokens={self.generator_max_tokens} cannot hold the largest "
                 f"generation batch ({largest_batch} cases x ~{GENERATOR_TOKENS_PER_CASE_ESTIMATE} "
-                f"tokens/case = {needed}); raise generator_max_tokens or lower the batch size"
+                f"tokens/case = {needed}); raise generator_max_tokens or lower the batch size "
+                f"(anthropic models cap at {ANTHROPIC_NONSTREAMING_MAX_TOKENS}, i.e. batches of "
+                f"~{ANTHROPIC_NONSTREAMING_MAX_TOKENS // GENERATOR_TOKENS_PER_CASE_ESTIMATE} — "
+                "beyond that, split the generation into smaller batches)"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _generator_max_tokens_within_anthropic_ceiling(self) -> "P5SpikeConfig":
+        if (
+            self.generator_model.startswith("anthropic:")
+            and self.generator_max_tokens > ANTHROPIC_NONSTREAMING_MAX_TOKENS
+        ):
+            raise ValueError(
+                f"generator_max_tokens={self.generator_max_tokens} exceeds the anthropic "
+                f"non-streaming ceiling ({ANTHROPIC_NONSTREAMING_MAX_TOKENS}); lower it or "
+                "split the generation into smaller batches"
             )
         return self

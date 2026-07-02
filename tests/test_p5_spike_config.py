@@ -6,7 +6,7 @@ import inspect
 import pytest
 from bmlib.agents import BaseAgent
 
-from evidenceseeker.config import GENERATOR_TOKENS_PER_CASE_ESTIMATE, P5SpikeConfig
+from evidenceseeker.config import P5SpikeConfig
 
 
 def test_defaults_have_distinct_reference_and_judges() -> None:
@@ -40,11 +40,22 @@ def test_generator_max_tokens_exceeds_bmlib_default() -> None:
     assert cfg.generator_max_tokens > bmlib_default
 
 
-def test_generator_max_tokens_rejects_nonstreaming_overflow() -> None:
+def test_generator_max_tokens_rejects_anthropic_nonstreaming_overflow() -> None:
     # bmlib's Anthropic provider is non-streaming; the anthropic SDK raises
     # "Streaming is required ..." above ~21,333 output tokens.
-    with pytest.raises(ValueError, match="less than or equal"):
+    with pytest.raises(ValueError, match="anthropic non-streaming ceiling"):
         P5SpikeConfig(generator_max_tokens=30_000)
+
+
+def test_non_anthropic_generator_not_bound_by_anthropic_ceiling() -> None:
+    # The ceiling is an anthropic SDK constraint; other providers may go
+    # higher, so big batches stay expressible for e.g. local ollama models.
+    cfg = P5SpikeConfig(
+        generator_model="ollama:qwen3.6:35b-a3b-q8_0",
+        generator_max_tokens=30_000,
+        cases_per_mode=30,
+    )
+    assert cfg.generator_max_tokens == 30_000
 
 
 def test_generator_budget_must_cover_largest_batch() -> None:
@@ -55,5 +66,7 @@ def test_generator_budget_must_cover_largest_batch() -> None:
 
 
 def test_generator_budget_accepts_matched_scaling() -> None:
+    # Construction succeeding is the assertion: the validator must accept a
+    # budget that was raised in step with the batch size.
     cfg = P5SpikeConfig(cases_per_mode=25, generator_max_tokens=21_000)
-    assert cfg.generator_max_tokens >= 25 * GENERATOR_TOKENS_PER_CASE_ESTIMATE
+    assert cfg.cases_per_mode == 25
