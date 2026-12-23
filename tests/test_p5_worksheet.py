@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from evidenceseeker.contracts import SupportJudgment as S
 from evidenceseeker.primitives.types import CitationJudgment
-from spikes.p5_viability.cases import P5Case
+from spikes.p5_viability import worksheet
+from spikes.p5_viability.cases import P5Case, load_cases, save_cases
+from spikes.p5_viability.scoring import JUDGE_ERROR_PREFIX
 from spikes.p5_viability.worksheet import (
     WorksheetEdit,
     apply_labels,
@@ -21,6 +25,10 @@ def _case(cid: str, cls: S) -> P5Case:
 
 def _j(s: S) -> CitationJudgment:
     return CitationJudgment(support=s, reason="because")
+
+
+# What the runner records when a frontier call fails: a made-up does_not.
+_ERRORED = CitationJudgment(support=S.DOES_NOT, reason=f"{JUDGE_ERROR_PREFIX} TimeoutError: x")
 
 
 def _labels(edits: dict[str, WorksheetEdit]) -> dict[str, S]:
@@ -94,6 +102,33 @@ def test_apply_frontier_labels_sets_gold_from_judgments() -> None:
     judgments = [_j(S.PARTIAL), _j(S.DOES_NOT)]
     out = apply_frontier_labels(cases, judgments)
     assert [c.gold_label for c in out] == [S.PARTIAL, S.DOES_NOT]
+
+
+def test_frontier_error_never_becomes_a_train_label() -> None:
+    from spikes.p5_viability.worksheet import apply_frontier_labels
+
+    labelled_before = _case("b", S.SUPPORTS).model_copy(update={"gold_label": S.SUPPORTS})
+    cases = [_case("a", S.SUPPORTS), labelled_before, _case("c", S.PARTIAL)]
+    out = apply_frontier_labels(cases, [_ERRORED, _ERRORED, _j(S.PARTIAL)])
+    # Unlabelled stays unlabelled, an earlier label survives, the rest is applied.
+    assert [c.gold_label for c in out] == [None, S.SUPPORTS, S.PARTIAL]
+
+
+def test_frontier_error_is_not_prefilled_so_ingest_demands_a_human_label() -> None:
+    cases = [_case("a", S.SUPPORTS)]
+    edits = parse_worksheet(render_worksheet(cases, [_ERRORED]))
+    with pytest.raises(ValueError, match="no gold label"):
+        apply_labels(cases, edits)
+
+
+def test_label_train_exits_nonzero_when_a_case_is_left_unlabelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "train.json"
+    save_cases([_case("a", S.SUPPORTS), _case("b", S.PARTIAL)], path)
+    monkeypatch.setattr(worksheet, "_frontier_judge", lambda cases, cfg: [_ERRORED, _j(S.PARTIAL)])
+    assert worksheet.main(["label-train", "--cases", str(path)]) == 1
+    assert [c.gold_label for c in load_cases(path)] == [None, S.PARTIAL]  # good label kept
 
 
 def test_embedded_markers_in_content_do_not_corrupt_parsing() -> None:

@@ -48,8 +48,8 @@ class P5SpikeConfig(BaseModel):
             "ollama:qwen3.6:35b-a3b-q8_0",
         ]
     )
-    reference_model: str = "anthropic:claude-sonnet-4-6"
-    generator_model: str = "anthropic:claude-sonnet-4-6"
+    reference_model: str = "anthropic:claude-sonnet-5-6"
+    generator_model: str = "anthropic:claude-sonnet-5-6"
     cases_per_class: int = Field(default=5, ge=1)
     # Per-failure-mode case count for the gold-set pool (significance / applicability).
     cases_per_mode: int = Field(default=8, ge=1)

@@ -8,7 +8,7 @@ import os
 
 # provider prefix (from a "provider:model" string) -> required env var.
 # Local providers (e.g. ollama) need no key and are simply absent here.
-_PROVIDER_ENV = {"anthropic": "ANTHROPIC_API_KEY"}
+_PROVIDER_ENV = {"anthropic": "ANTHROPIC_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
 
 
 def require_api_keys(models: list[str]) -> None:

@@ -9,8 +9,10 @@ Scope: every generated case uses the ``non_inferiority`` archetype, so this
 screen assesses P5 viability for non-inferiority framing only — false-support
 behavior may differ for harm/superiority frames.
 
-Requires ANTHROPIC_API_KEY in the environment (the generator uses the frontier
-``generator_model``). Set it in your shell: ``export ANTHROPIC_API_KEY=sk-...``.
+Requires the API key of the generator's provider in the environment, e.g.
+``export ANTHROPIC_API_KEY=sk-...`` for the default ``generator_model``. Use
+``--model`` for another provider; a model that thinks before answering may also
+need a larger ``--max-tokens``.
 
     uv run python spikes/p5_viability/generate_cases.py \
         --out spikes/p5_viability/cases/pool.json
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -61,7 +64,11 @@ FAILURE_MODES: dict[str, str] = {
 # GENERATOR_TOKENS_PER_CASE_ESTIMATE in evidenceseeker/config.py in sync.
 _JSON_SCHEMA = (
     "Return ONLY JSON. comorbidities is a list of plain condition-name strings (may be "
-    'empty), e.g. ["type 2 diabetes", "hypertension"]:\n'
+    'empty), e.g. ["type 2 diabetes", "hypertension"]. applicability states only the '
+    "population and setting the ANSWER must generalize to, as the asking clinician would put "
+    "it; it must NOT mention the passage, its trial, who was enrolled or excluded, or how well "
+    "the evidence fits. Reported confidence intervals and p-values must be consistent with the "
+    "event rates and arm sizes given:\n"
     '{"cases": [{"pico": {"population": {"age_band": str, "sex": str, "settings": [str], '
     '"comorbidities": [str]}, "intervention": {"label": str, "dose": str|null}, '
     '"comparator": {"label": str}, "outcomes": [{"label": str, "type": '
@@ -128,9 +135,13 @@ def parse_generated(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--model", help="provider:model string; overrides config")
+    ap.add_argument("--max-tokens", type=int, help="output budget per call; overrides config")
     args = ap.parse_args(argv)
 
-    cfg = P5SpikeConfig()
+    # Build through the constructor so the config validators check the overrides.
+    overrides = {"generator_model": args.model, "generator_max_tokens": args.max_tokens}
+    cfg = P5SpikeConfig(**{k: v for k, v in overrides.items() if v is not None})
     require_api_keys([cfg.generator_model])
     llm = LLMClient()
     # case-authoring wants variety, hence cfg.generator_temperature; judges run
@@ -142,22 +153,26 @@ def main(argv: list[str] | None = None) -> int:
         max_tokens=cfg.generator_max_tokens,
     )
 
-    all_cases: list[P5Case] = []
-    for target in SupportJudgment:
-        prompt = build_generation_prompt(target, cfg.cases_per_class)
+    # (prompt, class, failure mode, cases asked for) per independent model call.
+    batches: list[tuple[str, SupportJudgment, str | None, int]] = [
+        (build_generation_prompt(t, cfg.cases_per_class), t, None, cfg.cases_per_class)
+        for t in SupportJudgment
+    ] + [
+        (build_failure_mode_prompt(m, cfg.cases_per_mode), SupportJudgment.PARTIAL, m, cfg.cases_per_mode)
+        for m in FAILURE_MODES
+    ]
+
+    def run_batch(batch: tuple[str, SupportJudgment, str | None, int]) -> list[P5Case]:
+        prompt, target, mode, asked = batch
         data = agent.chat_json([LLMMessage(role="user", content=prompt)])
-        cases = parse_generated(data, target)
-        all_cases.extend(cases)
-        print(
-            f"generated {len(cases)}/{cfg.cases_per_class} baseline cases for {target.value}",
-            file=sys.stderr,
-        )
-    for mode in FAILURE_MODES:
-        prompt = build_failure_mode_prompt(mode, cfg.cases_per_mode)
-        data = agent.chat_json([LLMMessage(role="user", content=prompt)])
-        cases = parse_generated(data, SupportJudgment.PARTIAL, failure_mode=mode)
-        all_cases.extend(cases)
-        print(f"generated {len(cases)}/{cfg.cases_per_mode} {mode} cases", file=sys.stderr)
+        cases = parse_generated(data, target, failure_mode=mode)
+        print(f"generated {len(cases)}/{asked} {mode or target.value} cases", file=sys.stderr)
+        return cases
+
+    # Each call takes minutes and none depends on another, so run them at once;
+    # ``map`` returns results in batch order.
+    with ThreadPoolExecutor(max_workers=len(batches)) as pool:
+        all_cases = [case for cases in pool.map(run_batch, batches) for case in cases]
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     save_cases(all_cases, args.out)

@@ -12,6 +12,12 @@ def test_missing_anthropic_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         require_api_keys(["anthropic:claude-sonnet-4-6", "ollama:phi4:14b"])
 
 
+def test_missing_deepseek_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="DEEPSEEK_API_KEY"):
+        require_api_keys(["deepseek:deepseek-flash"])
+
+
 def test_present_anthropic_key_passes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     require_api_keys(["anthropic:claude-sonnet-4-6"])  # no raise

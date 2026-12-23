@@ -72,21 +72,23 @@ def score_run(
                 missed_support_rate=metrics.missed_support_rate(supports, reference),
                 kappa_vs_frontier=metrics.cohen_kappa(supports, frontier_supports),
                 is_reference=model == reference_model,
-                error_count=sum(
-                    1 for j in judged if j.reason.startswith(JUDGE_ERROR_PREFIX)
-                ),
+                error_count=sum(is_errored(j) for j in judged),
             )
         )
     return scores
+
+
+def is_errored(judgment: CitationJudgment) -> bool:
+    """True if the runner made this judgment up because the model call failed.
+    Its ``support`` is a placeholder, so it must never be used as a label."""
+    return judgment.reason.startswith(JUDGE_ERROR_PREFIX)
 
 
 def is_all_errored(judgments: list[CitationJudgment]) -> bool:
     """True if every judgment is a synthesized error sentinel — i.e. the model
     never really ran (e.g. a bad/garbled model name). Used to keep such runs out
     of the accumulated compare leaderboard."""
-    return bool(judgments) and all(
-        j.reason.startswith(JUDGE_ERROR_PREFIX) for j in judgments
-    )
+    return bool(judgments) and all(is_errored(j) for j in judgments)
 
 
 def attach_timings(

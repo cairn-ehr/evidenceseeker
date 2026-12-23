@@ -3,18 +3,21 @@
 Current state and the next step. The longer view is in [ROADMAP.md](ROADMAP.md). Keep this short and prune it every
 session.
 
-_Last updated: 2026-12-23, true of `main` at `e40754d` (PR #8)._
+_Last updated: 2026-12-23, true of `main` at `f8decac` (PR #9) plus branch `fix/p5-errored-frontier-labels`._
 
 ## Next
 
 **Build the P5 gold set** with the tooling merged in PR #7 (commands: `spikes/p5_viability/README.md`, "Gold set
 (Stage 2)"; design: [spec](superpowers/specs/2026-06-19-p5-goldset-design.md)):
 
-1. Generate `cases/pool.json` (paid frontier calls: ask first). PR #8 fixed the token limit that truncated its JSON.
-2. **Human:** proofread the pool.
-3. Split into eval and train, then emit the eval worksheet.
+1. Done 2026-12-23: `cases/pool.json` holds 36 cases (they split into 12 eval and 24 train). Written by
+   `deepseek:deepseek-flash`, because the Anthropic account had no credit. The file is untracked, on this machine only.
+2. **Human, next:** proofread the pool. Decide first where `partial` ends and `does_not` begins: the generator used both
+   for the same kind of mismatch (dose: `partial-1` and `does_not-1`; population: `partial-4` and `does_not-4`), and the
+   judge prompt allows either. Also check the `contradicts` cases whose trial differs from the PICO (0 to 4).
+3. Split into eval and train, then emit the eval worksheet. Needs Anthropic credit: labels default to Sonnet 5.6.
 4. **Human:** set the `gold:` lines in the worksheet. Then ingest it.
-5. Frontier-label the train partition.
+5. Frontier-label the train partition. Exit code 1 means some calls failed and those cases have no label: rerun.
 
 ## State
 
@@ -32,3 +35,11 @@ _Last updated: 2026-12-23, true of `main` at `e40754d` (PR #8)._
   CI runner without extra set-up.
 - `uv.lock` is behind the local `bmlib` (`uv lock --check` fails). Use `uv run --no-sync` until it is refreshed on
   purpose.
+- `reference_model` and `generator_model` moved from Sonnet 4.6 to Sonnet 5.6 on 2026-12-23. The saved
+  `out*/` judgments are keyed to 4.6, so `compare_model.py` exits with an error until `run_viability.py` is rerun
+  (paid). Accuracy figures from before that date are against 4.6 and are not comparable with new ones.
+- The local `bmlib` no longer sends a temperature to Anthropic models, so `generator_temperature` and the greedy judge
+  setting in `P5SpikeConfig` have no effect on Sonnet. Frontier labels may differ between runs.
+- All five `supports` claims in the pool quote the trial's confidence intervals; no other class does. A model could
+  learn that cue instead of the evidence. Fix it in the generator prompt before scaling the train set up.
+- The DeepSeek provider needs the `openai` package: `uv run --no-sync --with openai python ...`.

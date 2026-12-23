@@ -30,7 +30,8 @@ pays for the models you name. With `--out` it **accumulates**: each run merges
 its candidates into `out/compare_judgments.json` and prints the full leaderboard
 so far, so you can add models one at a time (re-running a model refreshes its
 row). A case's human `gold_label` overrides the Sonnet reference for both
-runners.
+runners. The saved entry must match `reference_model` in `P5SpikeConfig`: after
+changing that model, rerun step 3 before comparing.
 
 The headline is **false_support** per local model vs the frontier reference.
 The GO/NO-GO verdict is informational. The reference model's own row is scored
