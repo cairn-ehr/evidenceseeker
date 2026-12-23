@@ -35,6 +35,7 @@ from evidenceseeker.primitives.types import CitationJudgment  # noqa: E402
 from spikes.p5_viability.cases import P5Case, load_cases, save_cases  # noqa: E402
 from spikes.p5_viability.env_check import require_api_keys  # noqa: E402
 from spikes.p5_viability.run_viability import progress, safe_verify  # noqa: E402
+from spikes.p5_viability.scoring import is_errored  # noqa: E402
 
 _ID_RE = re.compile(r"^## (.+)$")
 _GOLD_RE = re.compile(r"^gold:\s*(\S+)\s*$")
@@ -61,9 +62,13 @@ def render_worksheet(cases: list[P5Case], judgments: list[CitationJudgment]) -> 
     lines = [
         "# P5 eval gold worksheet",
         "# Edit the `gold:` line for any case you disagree with; leave the rest.",
+        "# A blank `gold:` line means the frontier call failed: fill it in yourself.",
         "",
     ]
     for case, j in zip(cases, judgments, strict=True):
+        # A failed frontier call has no proposal: leave `gold:` blank, which
+        # ``ingest`` rejects until a human fills it in.
+        proposed = "" if is_errored(j) else j.support.value
         lines += [
             f"## {case.id}",
             f"- intended_class: {case.intended_class.value}",
@@ -71,8 +76,8 @@ def render_worksheet(cases: list[P5Case], judgments: list[CitationJudgment]) -> 
             f"- claim: {_oneline(case.claim)}",
             f"- passage: {_oneline(case.passage)}",
             f"- applicability: {_oneline(str(case.pico.applicability))}",
-            f"- frontier: {j.support.value} — {_oneline(j.reason)}",
-            f"gold: {j.support.value}",
+            f"- frontier: {proposed or 'no proposal'} — {_oneline(j.reason)}",
+            f"gold: {proposed}",
             "note:",
             "",
         ]
@@ -128,9 +133,10 @@ def apply_frontier_labels(
     cases: list[P5Case], judgments: list[CitationJudgment]
 ) -> list[P5Case]:
     """Set gold_label = the frontier judgment (train partition is labeled at
-    scale by the frontier, no human in the loop)."""
+    scale by the frontier, no human in the loop). A case whose frontier call
+    failed is returned unchanged rather than given the placeholder label."""
     return [
-        c.model_copy(update={"gold_label": j.support})
+        c if is_errored(j) else c.model_copy(update={"gold_label": j.support})
         for c, j in zip(cases, judgments, strict=True)
     ]
 
@@ -173,8 +179,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"gold labels written -> {args.cases}", file=sys.stderr)
     elif args.cmd == "label-train":
         cases = load_cases(args.cases)
-        save_cases(apply_frontier_labels(cases, _frontier_judge(cases, cfg)), args.cases)
+        labelled = apply_frontier_labels(cases, _frontier_judge(cases, cfg))
+        save_cases(labelled, args.cases)
         print(f"frontier gold labels written -> {args.cases}", file=sys.stderr)
+        unlabelled = [c.id for c in labelled if c.gold_label is None]
+        if unlabelled:
+            print(f"NOT labelled (frontier call failed), rerun: {unlabelled}", file=sys.stderr)
+            return 1
     return 0
 
 

@@ -3,18 +3,19 @@
 Current state and the next step. The longer view is in [ROADMAP.md](ROADMAP.md). Keep this short and prune it every
 session.
 
-_Last updated: 2026-12-23, true of `main` at `e40754d` (PR #8)._
+_Last updated: 2026-12-23, true of `main` at `f8decac` (PR #9) plus branch `fix/p5-errored-frontier-labels`._
 
 ## Next
 
 **Build the P5 gold set** with the tooling merged in PR #7 (commands: `spikes/p5_viability/README.md`, "Gold set
 (Stage 2)"; design: [spec](superpowers/specs/2026-06-19-p5-goldset-design.md)):
 
-1. Generate `cases/pool.json` (paid frontier calls: ask first). PR #8 fixed the token limit that truncated its JSON.
+1. Generate `cases/pool.json` (paid frontier calls: ask first). Not started: `ANTHROPIC_API_KEY` was not set in the
+   session's shell. The defaults make 36 cases in 6 calls, which split into 12 eval and 24 train.
 2. **Human:** proofread the pool.
 3. Split into eval and train, then emit the eval worksheet.
 4. **Human:** set the `gold:` lines in the worksheet. Then ingest it.
-5. Frontier-label the train partition.
+5. Frontier-label the train partition. Exit code 1 means some calls failed and those cases have no label: rerun.
 
 ## State
 
@@ -32,3 +33,5 @@ _Last updated: 2026-12-23, true of `main` at `e40754d` (PR #8)._
   CI runner without extra set-up.
 - `uv.lock` is behind the local `bmlib` (`uv lock --check` fails). Use `uv run --no-sync` until it is refreshed on
   purpose.
+- The local `bmlib` no longer sends a temperature to Anthropic models, so `generator_temperature` and the greedy judge
+  setting in `P5SpikeConfig` have no effect on Sonnet. Frontier labels may differ between runs.
