@@ -8,6 +8,7 @@ import pytest
 
 from evidenceseeker.contracts import SupportJudgment
 from spikes.p5_viability import generate_cases
+from spikes.p5_viability.cases import load_cases
 from spikes.p5_viability.generate_cases import build_generation_prompt, parse_generated
 
 
@@ -128,3 +129,41 @@ def test_cli_overrides_the_generator_model_and_token_budget(
     assert generate_cases.main(argv) == 0
     assert seen["model"] == "deepseek:deepseek-flash"
     assert seen["max_tokens"] == 64000
+
+
+def test_prompts_keep_the_answer_out_of_the_applicability_field() -> None:
+    # The judge is shown ``applicability``, so trial details there give it away.
+    baseline = generate_cases.build_generation_prompt(SupportJudgment.PARTIAL, 1)
+    mode = generate_cases.build_failure_mode_prompt("applicability_mismatch", 1)
+    for prompt in (baseline, mode):
+        assert "must NOT mention the passage" in prompt
+
+
+def test_batches_keep_their_own_class_and_a_stable_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Batches run concurrently; each reply must still land under its own label.
+    pico = {
+        "population": {},
+        "intervention": {"label": "A"},
+        "comparator": {"label": "B"},
+        "outcomes": [{"label": "o", "type": "efficacy"}],
+        "archetype": "non_inferiority",
+        "question_text": "q",
+    }
+
+    class EchoAgent:
+        def __init__(self, **kwargs: Any) -> None: ...
+
+        def chat_json(self, messages: list[Any]) -> dict[str, Any]:
+            return {"cases": [{"pico": pico, "claim": messages[0].content, "passage": "p"}]}
+
+    monkeypatch.setattr(generate_cases, "BaseAgent", EchoAgent)
+    monkeypatch.setattr(generate_cases, "LLMClient", lambda: None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    out = tmp_path / "pool.json"
+    assert generate_cases.main(["--out", str(out)]) == 0
+    cases = load_cases(out)
+    labels = [c.failure_mode or c.intended_class.value for c in cases]
+    assert labels == [t.value for t in SupportJudgment] + list(generate_cases.FAILURE_MODES)
+    assert all(f"'{label}'" in c.claim for label, c in zip(labels, cases, strict=True))
