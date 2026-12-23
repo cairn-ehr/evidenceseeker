@@ -1,7 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
+import pytest
+
 from evidenceseeker.contracts import SupportJudgment
+from spikes.p5_viability import generate_cases
 from spikes.p5_viability.generate_cases import build_generation_prompt, parse_generated
 
 
@@ -100,3 +106,25 @@ def test_parse_generated_tags_failure_mode() -> None:
     assert cases[0].failure_mode == "applicability_mismatch"
     assert cases[0].intended_class is SupportJudgment.PARTIAL
     assert cases[0].id == "applicability_mismatch-0"
+
+
+def test_cli_overrides_the_generator_model_and_token_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+
+    class FakeAgent:
+        def __init__(self, **kwargs: Any) -> None:
+            seen.update(kwargs)
+
+        def chat_json(self, messages: list[Any]) -> dict[str, Any]:
+            return {"cases": []}
+
+    monkeypatch.setattr(generate_cases, "BaseAgent", FakeAgent)
+    monkeypatch.setattr(generate_cases, "LLMClient", lambda: None)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    argv = ["--out", str(tmp_path / "pool.json")]
+    argv += ["--model", "deepseek:deepseek-flash", "--max-tokens", "64000"]
+    assert generate_cases.main(argv) == 0
+    assert seen["model"] == "deepseek:deepseek-flash"
+    assert seen["max_tokens"] == 64000

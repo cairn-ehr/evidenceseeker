@@ -9,8 +9,10 @@ Scope: every generated case uses the ``non_inferiority`` archetype, so this
 screen assesses P5 viability for non-inferiority framing only — false-support
 behavior may differ for harm/superiority frames.
 
-Requires ANTHROPIC_API_KEY in the environment (the generator uses the frontier
-``generator_model``). Set it in your shell: ``export ANTHROPIC_API_KEY=sk-...``.
+Requires the API key of the generator's provider in the environment, e.g.
+``export ANTHROPIC_API_KEY=sk-...`` for the default ``generator_model``. Use
+``--model`` for another provider; a model that thinks before answering may also
+need a larger ``--max-tokens``.
 
     uv run python spikes/p5_viability/generate_cases.py \
         --out spikes/p5_viability/cases/pool.json
@@ -128,9 +130,13 @@ def parse_generated(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--model", help="provider:model string; overrides config")
+    ap.add_argument("--max-tokens", type=int, help="output budget per call; overrides config")
     args = ap.parse_args(argv)
 
-    cfg = P5SpikeConfig()
+    # Build through the constructor so the config validators check the overrides.
+    overrides = {"generator_model": args.model, "generator_max_tokens": args.max_tokens}
+    cfg = P5SpikeConfig(**{k: v for k, v in overrides.items() if v is not None})
     require_api_keys([cfg.generator_model])
     llm = LLMClient()
     # case-authoring wants variety, hence cfg.generator_temperature; judges run
